@@ -1,0 +1,385 @@
+-DATABASE-
+DA RICORDARE QUANDO SCRIVI LE QUERY
+-	Order by in una CTE non serve a nulla
+-	Ricorda di eliminare dalle CTE le informazioni superflue che avevi utilizzato come verifica mentre la scrivevi
+-	Se vuoi eliminare doppioni, a volte utilizzare “<” al posto di “!=” + “distinct” è meglio
+-	UNION, INTERSECT, EXCEPT, IN, NOT IN, ASC e DESC esistono e te la svoltano
+-	Prima di utilizzare un GROUP BY controlla che le altre colonne che tralasci siano univoche
+
+
+
+----GENESMALL----
+AGGIUNGERE AD UNA TABELLA DOPPIA (id_gene1, id_gene2, correlazione) DEI VALORI DI UNA TABELLA SINGOLA (id_gene, cromosoma) SDOPPIANDO LA TABELLA SINGOLA
+
+select distinct id_gene1, id_gene2, g1.cromosoma as cromosoma_1, g2.cromosoma as cromosoma_2, correlazione
+from gene g1, gene g2, interazione i
+where i.id_gene1 = g1.id and i.id_gene2 = g2.id and g1.cromosoma != g2.cromosoma and g1.cromosoma > 0 and g2.cromosoma > 0
+---------------------------------------------------------------------------------------------------------------------------------------------
+
+
+
+
+
+----FLIGHTDELAYS----
+
+GESTIRE UNA TABELLA DI CONNESSIONI (id1, id2, id_in_comune) UTILIZZANDO LE CTE CON CONDIZIONE SUL TOTALE DEGLI ID IN COMUNE
+
+with table1 as (
+	select AIRLINE_ID, ORIGIN_AIRPORT_ID as AIRPORT_ID
+	from flights
+	union
+	select AIRLINE_ID, DESTINATION_AIRPORT_ID as AIRPORT_ID
+	from flights
+)
+select AIRPORT_ID, a.AIRPORT, COUNT(distinct AIRLINE_ID) as compagnie_tot
+from table1 t1, airports a
+where t1.AIRPORT_ID = a.ID
+group by AIRPORT_ID
+having compagnie_tot >= %s
+-----------------------------------------------------------------------------------------------------------------------------------------------
+GESTIRE UNA TABELLA DI CONNESSIONI UTILIZZANDO LE CTE PER CALCOLARE QUANTE VOLTE SI VERIFICA LA STESSA CONNESSIONE
+
+with table1 as(
+	select least(ORIGIN_AIRPORT_ID, DESTINATION_AIRPORT_ID) as id_1,
+		   greatest(ORIGIN_AIRPORT_ID, DESTINATION_AIRPORT_ID) as id_2
+	from flights f
+)
+select id_1, id_2, count(*)
+from table1
+group by id_1, id_2
+
+
+
+
+
+
+
+----MUSEI TORINO----
+
+NUMERO DI ARTEFATTI PER MUSEO CON SOGLIA MINIMA
+
+select m.id, m.nome, count(distinct a.id)
+from artefatto a, museo m
+where a.id_museo = m.id
+group by m.id, m.nome
+having count(distinct a.id) > %s
+-----------------------------------------------------------------------------------------------------------------------------------------------
+MUSEI CON IL MASSIMO NUMERO DI ARTEFATTI
+
+with table_sum as(
+	select m.id as id, m.nome as nome, count(distinct a.id) as somma
+	from artefatto a, museo m
+	where m.id = a.id_museo
+	group by m.id, m.nome
+)
+select id, nome, somma
+from table_sum t
+where somma = (select min(somma)
+	                 from table_sum)
+-----------------------------------------------------------------------------------------------------------------------------------------------
+MUSEI CHE NON HANNO NESSUN ARTEFATTO DI UN’EPOCA = %s
+
+with musei_cattivi as (
+	select distinct m.id as id, m.nome as nome
+	from artefatto a, museo m
+	where a.id_museo = m.id and a.epoca = %s
+)
+select distinct m.id, m.nome
+from museo m
+where m.id not in (select id
+                                   from musei_cattivi)
+
+
+
+
+
+
+----GESTIONE ENERGIA----
+
+IMPIANTI CHE HANNO CONSUMATO IN TUTTE LE DATE PRESENTI
+
+with impianti_cattivi as(
+	select distinct id, nome, indirizzo
+	from consumo c, impianto i
+	where c.id_impianto = i.id and c.kwh = 0
+)
+select id, nome, indirizzo
+from impianto i
+where i.id not in (select id
+		    from impianti_cattivi)
+-----------------------------------------------------------------------------------------------------------------------------------------------
+CONSUMI ENERGETICI MEDI NEL CORSO DI UN MESE SPECIFICO (%s)
+
+select id, nome, indirizzo, avg(kwh)
+from consumo c, impianto i
+where i.id = c.id_impianto and MONTH(data) = 11
+group by id
+
+
+
+
+
+
+----ARCHIVIO TOUR----
+TOUR CON IL VALORE CULTURALE MASSIMO
+
+with table_sum as(
+	select id_tour, t.nome as nome_tour, sum(valore_culturale) as totale
+	from tour t, attrazione a, tour_attrazione ta
+	where a.id = ta.id_attrazione and t.id = ta.id_tour
+	group by id_tour, t.nome
+)
+select id_tour, nome_tour, totale
+from table_sum
+where totale = (select max(totale)
+		from table_sum)
+-----------------------------------------------------------------------------------------------------------------------------------------------
+TOUR CHE INCLUDONO ALMENO 2 ATTRAZIONI CON VALORE CULTURALE >= %s
+
+select t.id, t.nome, count(*)
+from attrazione a, tour t, tour_attrazione ta
+where a.id = ta.id_attrazione and t.id = ta.id_tour and a.valore_culturale >= 8
+group by t.id, t.nome
+having count(*) >= 2
+-----------------------------------------------------------------------------------------------------------------------------------------------
+TROVA LE COPPIE DI ATTRAZIONI CHE COMPAIONO IN %s TOUR DISTINTI
+
+with new_table as(
+	select distinct least(ta1.id_attrazione, ta2.id_attrazione) as id_attr1,
+		            greatest(ta1.id_attrazione, ta2.id_attrazione) as id_attr2,
+		            ta1.id_tour as id_tour
+	from tour_attrazione ta1, tour_attrazione ta2
+	where ta1.id_tour = ta2.id_tour and ta1.id_attrazione != ta2.id_attrazione
+)
+select id_attr1, id_attr2, count(*)
+from new_table
+group by id_attr1, id_attr2
+having count(*) = %s
+-----------------------------------------------------------------------------------------------------------------------------------------------
+SELEZIONA I TOUR COMPOSTI DA ALMENO 2 ATTRAZIONI CON VALORE CULTURALE >= 8 E LI RITORNA ACCOPPIATI ALLE ATTRAZIONI
+
+with tour_validi as (
+	select ta.id_tour as id_tour
+	from tour_attrazione ta, attrazione a
+	where ta.id_attrazione = a.id and a.valore_culturale >= 8
+	group by ta.id_tour
+	having count(*) >= 2
+)
+select ta.id_attrazione as id_attr, tv.id_tour as id_tour
+from tour_validi tv, tour_attrazione ta, attrazione a
+where tv.id_tour = ta.id_tour and ta.id_attrazione = a.id and a.valore_culturale >= 8
+order by ta.id_attrazione
+
+
+
+
+
+
+----LOGISTIC NETWORK----
+TROVARE TUTTI GLI HUB IN COMUNE TRA COMPAGNIE
+
+with hub_compagnie as(
+	select distinct id_compagnia, id_hub_origine as id_hub
+	from spedizione s
+	union
+	select distinct id_compagnia, id_hub_destinazione as id_hub
+	from spedizione s
+)
+select hc1.id_hub as id_hub,
+            least(hc1.id_compagnia, hc2.id_compagnia),
+            greatest(hc1.id_compagnia, hc2.id_compagnia)
+from hub_compagnie hc1, hub_compagnie hc2
+where hc1.id_hub = hc2.id_hub and hc1.id_compagnia < hc2.id_compagnia
+order by hc1.id_hub
+-----------------------------------------------------------------------------------------------------------------------------------------------
+TROVARE LE COPPIE DI HUB CHE HANNO REGISTRATO UN RITARDO NELLA CONSEGNA DI ALMENO %s ORE E IL NUMERO DI VOLTE IN CUI E’ SUCCESSO
+
+with spedizioni_critiche as (
+	select id_hub_origine as id_1, id_hub_destinazione as id_2,
+		   TIMESTAMPDIFF(second, data_ritiro_programmata, data_consegna)/3600 as ritardo
+	from spedizione
+	where TIMESTAMPDIFF(second, data_ritiro_programmata, data_consegna)/3600 >= %s
+)
+select least(id_1, id_2) as id_1, greatest(id_1, id_2) as id_2, count(*) as totale
+from spedizioni_critiche sc
+group by least(id_1, id_2), greatest(id_1, id_2)
+
+
+
+
+
+
+----MOUNTAIN PATHS----
+TROVARE I RIFUGI COLLEGATI DA ALMENO UN SENTIERO FINO ALL’ANNO SELEZIONATO (%s)
+
+with connessioni_valide as (
+	select distinct least(id_rifugio1, id_rifugio2) as id_1, greatest(id_rifugio1, id_rifugio2) as id_2
+	from connessione
+	where anno <= %s
+)
+select a1.id, a1.nome, a1.localita, a2.id, a2.nome, a2.localita
+from connessioni_valide cv, rifugio a1, rifugio a2
+where a1.id = cv.id_1 and a2.id = cv.id_2
+-----------------------------------------------------------------------------------------------------------------------------------------------
+
+
+
+TUTTE LE CONNESSIONI TRA RIFUGI APERTI, CON DIFFICOLTA’ != “difficile”, dopo l’anno %s
+
+select distinct least(id_rifugio1, id_rifugio2) as id1,
+			    greatest(id_rifugio1, id_rifugio2 ) as id2,
+			    distanza, (hour(durata) + minute(durata)/60 + second(durata)/3600) as durata
+from connessione c, rifugio r1, rifugio r2
+where difficolta != "difficile" and anno >  %s and
+	  c.id_rifugio1 = r1.id and c.id_rifugio2 = r2.id and
+	  r1.aperto = 1 and r2.aperto = 1
+-----------------------------------------------------------------------------------------------------------------------------------------------
+
+
+
+
+
+ITERAZIONI ITERARE CON DEQUE() PER OTTENERE TUTTI I NODI RAGGIUNGIBILI DA UNO START
+
+    def get_reachable_iterative(self, start):
+        visited = []    				# Lista visitati
+        not_visited = deque([start])    		# Lista non visitati
+        while not_visited:  				# Fino a quando la lista non visitati non si svuota
+            node = not_visited.popleft()    		# Prendi il primo nodo tra i non visitati, salvalo e rimuovilo
+            for r in self.G.neighbors(node):    		# Per tutti i nodi adiacenti al nodo salvato
+                if r not in visited and r != start:    	# Se il nodo non è tra i visitati ed è diverso dal
+                                                        			# nodo di partenza
+                    visited.append(r)                   		# Aggiungi il nodo ai visitati
+                    not_visited.append(r)               	# Aggiungi il nodo per ultimo ai non visitati
+
+        return visited
+
+ITERAZIONI CON bfs_tree PER OTTENERE TUTTI I NODI RAGGIUNGIBILI DA UNO START (STESSO DI PRIMA
+
+    def get_reachable_bfs_tree(self, start):
+        grafo = nx.bfs_tree(self.G, start)
+        nuovo_grafo = []
+        for r in grafo:
+            if r != start:
+                nuovo_grafo.append(r)
+        return nuovo_grafo
+---------------------------------------------------------------------------------------------------------------------------------------------
+
+
+FUNZIONI GRAFI ORDINARE UNA LISTA DI OGGETTI SECONDO UN ATTRIBUTO
+
+oggetti_ordinati = sorted(lista_oggetti, key=lambda x: x.attributo)
+
+
+FUNZIONI ORDINARE UN DIZIONARIO PER ARGOMENTI ORDINE DECRESCENTE, RESTITUISCE UNA LISTA DI LISTE [[id_1, peso_1],[id_2, peso_2],…]
+
+dict_ordinato = dict(sorted(dict_orig.items(), key=lambda x: x[1], reverse=True))
+
+----------------------------------------------------------------------------------------------------------------------------------------------
+
+
+CONTROLLO INPUT VERIFICA CHE POSSANO ESSERE INSERITI SOLAMENTI NUMERI COMPRESI TRA 3 E 7 UTILIZZANDO CONTROLLO INPUT E GESTIONE DEGLI ERRORI
+
+try:
+    if self.soglia.isdigit():
+        if not (3 <= float(self.soglia) <= 7):
+            self._view.show_alert("Inserisci un valore compreso tra 3 e 7")
+            self.soglia = None
+
+    if self.soglia:
+        #procedi con quello che devi fare
+
+except Exception:
+    self._view.show_alert("Inserisci un valore compreso tra 3 e 7")
+
+
+------------------------------------------------------------------------------------------------------------------------------------------------
+
+
+RICORSIONE PER NODI
+
+RICORDA DI AZZERARE LE VARIABILI LOCALI OGNI VOLTA CHE CHIAMI LA RICERCA PERCORSO
+
+def ricorsione(self, peso_corrente, percorso_parziale, team, team_precedente):
+    if peso_corrente > self.peso_max:
+        self.peso_max = peso_corrente
+        self.percorso_ottimo = percorso_parziale
+
+    for node in self.G.neighbors(team):
+        if node not in percorso_parziale:
+            if team_precedente is None:
+                peso = float(self.G[team][node]['weight'])
+                new_percorso = list(percorso_parziale)
+                new_percorso.append(team)
+                new_percorso.append(node)
+                self.ricorsione(peso_corrente + peso, new_percorso, node, team)
+            else:
+                peso1 = float(self.G[team][node]['weight'])
+                peso2 = float(self.G[team_precedente][team]["weight"])
+                if peso1 < peso2:
+                    new_percorso = list(percorso_parziale)
+                    new_percorso.append(node)
+                    self.ricorsione(peso_corrente + peso1, new_percorso, node, team)
+
+----------------------------------------------------------------------------------------------------------------------------------------------
+
+RICORSIONE PER ARCHI CAMMINO CHE MASSIMIZZA IL PESO COMPLESSIVO PRENDENDO SOLO ARCHI CON PESO > SOGLIA
+
+def ricerca_percorso(self, soglia):
+    self.peso_max = 0
+    for node in self.G.nodes():
+        self.ricorsione([],0,float(soglia),node)
+
+    return self.percorso, self.peso_max
+
+def ricorsione(self, percorso_parziale, peso_parziale, soglia, nodo):
+    if peso_parziale > self.peso_max:
+        self.peso_max = peso_parziale
+        self.percorso = percorso_parziale
+
+    for nuovo_nodo in self.G.neighbors(nodo):
+        if self.G[nodo][nuovo_nodo]['weight'] > float(soglia):
+            nuovo_arco = [nodo, nuovo_nodo]
+
+            if nuovo_arco in percorso_parziale:
+                continue
+            else:
+                nuovo_percorso = list(percorso_parziale)
+                nuovo_percorso.append(nuovo_arco)
+                peso = self.G[nodo][nuovo_nodo]['weight']
+                self.ricorsione(nuovo_percorso, peso_parziale + peso, soglia, nuovo_nodo)
+
+
+-----------------------------------------------------------------------------------------------------------------------------------------------
+
+RICORSIONE PER NODI CAMMINO CHE MINIMIZZA IL PESO COMPLESSIVO INCLUDENDO SOLO ARCHI CON PESO > SOGLIA, INCLUDE UN VINCOLO DI USCITA
+
+def cammino_minimo(self, soglia):
+    self.peso_min = float(inf)
+    for node in self.G.nodes():			# PER OGNI NODO
+        self.ricorsione([node], 0, float(soglia))	# AVVIA UNA RICORSIONE
+
+    return self.percorso, self.peso_min
+
+def ricorsione(self, percorso_parziale, peso_parziale, soglia):
+    if peso_parziale < self.peso_min and len(percorso_parziale) > 2:	# SE SODDISFATTO AGGIORNO
+        self.percorso = percorso_parziale
+        self.peso_min = peso_parziale
+
+    elif peso_parziale > self.peso_min:		# VINCOLO DI USCITA DALLA RICORSIONE SE GIA’
+                                                                                     # NON SONO SODDISFATTO
+        return
+
+    ultimo_nodo = percorso_parziale[-1]		# PRENDO L’ULTIMO NODO
+    for nodo in self.G.neighbors(ultimo_nodo):	# ITERO TRA I SUOI VICINI
+        peso_arco = self.G[ultimo_nodo][nodo]["weight"]		# ESTRAGGO IL PESO
+        if nodo in percorso_parziale or peso_arco <= soglia:	# VERIFICO CHE NON SIA GIA’ PRESENTE
+                                                                                                                  # O CHE NON SODDISFI I VINCOLI
+            continue
+        else: 							# CONTINUO LA RICORSIONE SE TUTTO OK
+            nuovo_percorso = list(percorso_parziale)
+            nuovo_percorso.append(nodo)
+            self.ricorsione(nuovo_percorso, peso_parziale + peso_arco, soglia)
+
+
+
